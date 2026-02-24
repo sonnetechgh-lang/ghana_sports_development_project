@@ -1,0 +1,484 @@
+// ============================================
+// GSDP - Prisma Schema
+// Ghana Sports Development Project
+// ============================================
+// Design decisions:
+// - All models have soft deletes (deletedAt)
+// - All models have audit columns (createdBy, updatedBy)
+// - UUIDs for all primary keys
+// - Explicit FKs for media (no polymorphic owner)
+// - PostGIS geography column added via raw migration
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================
+// ENUMS
+// ==================
+
+enum UserRole {
+  athlete
+  coach
+  school_admin
+  federation_admin
+  scout
+  sponsor
+  system_admin
+}
+
+enum UserStatus {
+  active
+  suspended
+  pending
+}
+
+enum Gender {
+  male
+  female
+  other
+}
+
+enum ProfileStatus {
+  active
+  inactive
+  graduated
+}
+
+enum VerificationStatus {
+  pending
+  verified
+  rejected
+}
+
+enum AcademyVerificationStatus {
+  pending
+  verified
+}
+
+enum FacilityType {
+  pitch
+  court
+  track
+  gym
+  multipurpose
+}
+
+enum OwnerType {
+  school
+  community
+  private_owner
+  government
+}
+
+enum CompetitionLevel {
+  district
+  regional
+  national
+}
+
+enum CompetitionStatus {
+  upcoming
+  ongoing
+  completed
+}
+
+enum SponsorshipType {
+  athlete
+  facility
+  competition
+}
+
+enum SponsorshipStatus {
+  pledged
+  active
+  completed
+}
+
+enum MediaType {
+  image
+  video
+  document
+}
+
+// ==================
+// MODELS
+// ==================
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  fullName     String     @map("full_name") @db.VarChar(150)
+  email        String     @unique @db.VarChar(150)
+  phoneNumber  String?    @map("phone_number") @db.VarChar(20)
+  passwordHash String     @map("password_hash") @db.Text
+  role         UserRole
+  status       UserStatus @default(active)
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  athlete             Athlete?
+  coach               Coach?
+  refreshTokens       RefreshToken[]
+  sponsorships        Sponsorship[]
+  performanceRecordedBy PerformanceRecord[] @relation("RecordedBy")
+  uploadedMedia       MediaAsset[]
+
+  @@index([email])
+  @@index([role])
+  @@index([status])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @map("token_hash") @db.Text
+  expiresAt DateTime @map("expires_at")
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@map("refresh_tokens")
+}
+
+model Sport {
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String  @db.VarChar(100)
+  category String? @db.VarChar(100)
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  athletes     Athlete[]
+  coaches      Coach[]
+  academies    Academy[]
+  facilities   Facility[]
+  competitions Competition[]
+  teams        Team[]
+
+  @@index([name])
+  @@map("sports")
+}
+
+model School {
+  id            String  @id @default(uuid()) @db.Uuid
+  name          String  @db.VarChar(150)
+  region        String? @db.VarChar(100)
+  district      String? @db.VarChar(100)
+  contactPerson String? @map("contact_person") @db.VarChar(150)
+  contactPhone  String? @map("contact_phone") @db.VarChar(20)
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  teams Team[]
+
+  @@map("schools")
+}
+
+model Academy {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  name               String                    @db.VarChar(150)
+  sportId            String?                   @map("sport_id") @db.Uuid
+  region             String?                   @db.VarChar(100)
+  district           String?                   @db.VarChar(100)
+  registrationNumber String?                   @map("registration_number") @db.VarChar(100)
+  contactPhone       String?                   @map("contact_phone") @db.VarChar(20)
+  verificationStatus AcademyVerificationStatus @default(pending) @map("verification_status")
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  sport   Sport?  @relation(fields: [sportId], references: [id], onDelete: SetNull)
+  coaches Coach[]
+  teams   Team[]
+
+  @@map("academies")
+}
+
+model Athlete {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @unique @map("user_id") @db.Uuid
+  dateOfBirth     DateTime?     @map("date_of_birth") @db.Date
+  gender          Gender?
+  primarySportId  String?       @map("primary_sport_id") @db.Uuid
+  primaryPosition String?       @map("primary_position") @db.VarChar(100)
+  heightCm        Int?          @map("height_cm")
+  weightKg        Int?          @map("weight_kg")
+  guardianName    String?       @map("guardian_name") @db.VarChar(150)
+  guardianContact String?       @map("guardian_contact") @db.VarChar(20)
+  region          String?       @db.VarChar(100)
+  district        String?       @db.VarChar(100)
+  profileStatus   ProfileStatus @default(active) @map("profile_status")
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  primarySport       Sport?              @relation(fields: [primarySportId], references: [id], onDelete: SetNull)
+  teamMemberships    TeamMember[]
+  performanceRecords PerformanceRecord[]
+  sponsorships       Sponsorship[]
+  media              MediaAsset[]
+
+  @@index([primarySportId])
+  @@index([region])
+  @@index([profileStatus])
+  @@map("athletes")
+}
+
+model Coach {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @unique @map("user_id") @db.Uuid
+  certificationLevel String?            @map("certification_level") @db.VarChar(100)
+  yearsExperience    Int?               @map("years_experience")
+  primarySportId     String?            @map("primary_sport_id") @db.Uuid
+  affiliatedAcademyId String?           @map("affiliated_academy_id") @db.Uuid
+  region             String?            @db.VarChar(100)
+  verificationStatus VerificationStatus @default(pending) @map("verification_status")
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  primarySport      Sport?   @relation(fields: [primarySportId], references: [id], onDelete: SetNull)
+  affiliatedAcademy Academy? @relation(fields: [affiliatedAcademyId], references: [id], onDelete: SetNull)
+  teams             Team[]
+
+  @@index([primarySportId])
+  @@index([verificationStatus])
+  @@map("coaches")
+}
+
+model Facility {
+  id              String       @id @default(uuid()) @db.Uuid
+  name            String       @db.VarChar(150)
+  facilityType    FacilityType @map("facility_type")
+  sportId         String?      @map("sport_id") @db.Uuid
+  region          String?      @db.VarChar(100)
+  district        String?      @db.VarChar(100)
+  gpsLatitude     Decimal?     @map("gps_latitude") @db.Decimal(10, 8)
+  gpsLongitude    Decimal?     @map("gps_longitude") @db.Decimal(11, 8)
+  conditionRating Int?         @map("condition_rating")
+  capacity        Int?
+  ownerType       OwnerType?   @map("owner_type")
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  sport        Sport?        @relation(fields: [sportId], references: [id], onDelete: SetNull)
+  competitions Competition[]
+  sponsorships Sponsorship[]
+  media        MediaAsset[]
+
+  @@index([sportId])
+  @@index([region])
+  @@index([facilityType])
+  @@map("facilities")
+}
+
+model Competition {
+  id                String            @id @default(uuid()) @db.Uuid
+  name              String            @db.VarChar(150)
+  sportId           String?           @map("sport_id") @db.Uuid
+  level             CompetitionLevel
+  startDate         DateTime?         @map("start_date") @db.Date
+  endDate           DateTime?         @map("end_date") @db.Date
+  hostingFacilityId String?           @map("hosting_facility_id") @db.Uuid
+  status            CompetitionStatus @default(upcoming)
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  sport              Sport?              @relation(fields: [sportId], references: [id], onDelete: Cascade)
+  hostingFacility    Facility?           @relation(fields: [hostingFacilityId], references: [id], onDelete: SetNull)
+  performanceRecords PerformanceRecord[]
+  sponsorships       Sponsorship[]
+  media              MediaAsset[]
+
+  @@index([sportId])
+  @@index([status])
+  @@index([level])
+  @@map("competitions")
+}
+
+model Team {
+  id        String  @id @default(uuid()) @db.Uuid
+  name      String  @db.VarChar(150)
+  sportId   String? @map("sport_id") @db.Uuid
+  schoolId  String? @map("school_id") @db.Uuid
+  academyId String? @map("academy_id") @db.Uuid
+  coachId   String? @map("coach_id") @db.Uuid
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  sport   Sport?   @relation(fields: [sportId], references: [id], onDelete: Cascade)
+  school  School?  @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  academy Academy? @relation(fields: [academyId], references: [id], onDelete: SetNull)
+  coach   Coach?   @relation(fields: [coachId], references: [id], onDelete: SetNull)
+  members TeamMember[]
+
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String @id @default(uuid()) @db.Uuid
+  teamId    String @map("team_id") @db.Uuid
+  athleteId String @map("athlete_id") @db.Uuid
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  team    Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  athlete Athlete @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, athleteId])
+  @@index([teamId])
+  @@index([athleteId])
+  @@map("team_members")
+}
+
+model PerformanceRecord {
+  id            String  @id @default(uuid()) @db.Uuid
+  athleteId     String  @map("athlete_id") @db.Uuid
+  competitionId String? @map("competition_id") @db.Uuid
+  metricName    String  @map("metric_name") @db.VarChar(100)
+  metricValue   String  @map("metric_value") @db.VarChar(100)
+  recordedBy    String? @map("recorded_by") @db.Uuid
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  athlete     Athlete      @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  competition Competition? @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  recorder    User?        @relation("RecordedBy", fields: [recordedBy], references: [id], onDelete: SetNull)
+
+  @@index([athleteId])
+  @@index([competitionId])
+  @@map("performance_records")
+}
+
+model Sponsorship {
+  id              String           @id @default(uuid()) @db.Uuid
+  sponsorUserId   String           @map("sponsor_user_id") @db.Uuid
+  athleteId       String?          @map("athlete_id") @db.Uuid
+  facilityId      String?          @map("facility_id") @db.Uuid
+  competitionId   String?          @map("competition_id") @db.Uuid
+  amount          Decimal          @db.Decimal(12, 2)
+  sponsorshipType SponsorshipType  @map("sponsorship_type")
+  status          SponsorshipStatus @default(pledged)
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  sponsor     User         @relation(fields: [sponsorUserId], references: [id], onDelete: Cascade)
+  athlete     Athlete?     @relation(fields: [athleteId], references: [id], onDelete: SetNull)
+  facility    Facility?    @relation(fields: [facilityId], references: [id], onDelete: SetNull)
+  competition Competition? @relation(fields: [competitionId], references: [id], onDelete: SetNull)
+
+  @@index([sponsorUserId])
+  @@index([status])
+  @@map("sponsorships")
+}
+
+model MediaAsset {
+  id        String    @id @default(uuid()) @db.Uuid
+  mediaType MediaType @map("media_type")
+  fileUrl   String    @map("file_url") @db.Text
+  uploadedBy String   @map("uploaded_by") @db.Uuid
+
+  // Explicit nullable FKs (exactly one should be set)
+  athleteId     String? @map("athlete_id") @db.Uuid
+  facilityId    String? @map("facility_id") @db.Uuid
+  competitionId String? @map("competition_id") @db.Uuid
+
+  // Audit & soft delete
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdBy String?   @map("created_by") @db.Uuid
+  updatedBy String?   @map("updated_by") @db.Uuid
+
+  // Relations
+  uploader    User         @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
+  athlete     Athlete?     @relation(fields: [athleteId], references: [id], onDelete: SetNull)
+  facility    Facility?    @relation(fields: [facilityId], references: [id], onDelete: SetNull)
+  competition Competition? @relation(fields: [competitionId], references: [id], onDelete: SetNull)
+
+  @@index([athleteId])
+  @@index([facilityId])
+  @@index([competitionId])
+  @@map("media_assets")
+}
